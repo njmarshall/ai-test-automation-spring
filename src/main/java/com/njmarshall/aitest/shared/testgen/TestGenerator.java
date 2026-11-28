@@ -2,6 +2,12 @@ package com.njmarshall.aitest.shared.testgen;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.njmarshall.aitest.shared.config.FrameworkProperties;
+import com.njmarshall.aitest.shared.guardrails.GuardrailException;
+import com.njmarshall.aitest.shared.guardrails.InputGuard;
+import com.njmarshall.aitest.shared.guardrails.OutputGuard;
+import com.njmarshall.aitest.shared.guardrails.PhiInputGuard;
+import com.njmarshall.aitest.shared.guardrails.PhiOutputGuard;
+import com.njmarshall.aitest.shared.guardrails.ScrubResult;
 import com.njmarshall.aitest.shared.llm.LlmClient;
 
 import java.util.List;
@@ -40,15 +46,33 @@ public class TestGenerator {
     private final OpenApiSpecLoader specLoader;
     private final ObjectMapper objectMapper;
     private final FrameworkProperties.Llm llmConfig;
+    private final InputGuard inputGuard;
+    private final OutputGuard outputGuard;
 
+    /**
+     * Convenience constructor. Defaults to the PHI guards, so the safe behavior is the default and
+     * a caller has to opt out, not opt in. This is the right posture for a healthcare framework.
+     */
     public TestGenerator(LlmClient llmClient,
                          OpenApiSpecLoader specLoader,
                          ObjectMapper objectMapper,
                          FrameworkProperties.Llm llmConfig) {
+        this(llmClient, specLoader, objectMapper, llmConfig, new PhiInputGuard(), new PhiOutputGuard());
+    }
+
+    /** Full constructor for injecting specific guard policies. */
+    public TestGenerator(LlmClient llmClient,
+                         OpenApiSpecLoader specLoader,
+                         ObjectMapper objectMapper,
+                         FrameworkProperties.Llm llmConfig,
+                         InputGuard inputGuard,
+                         OutputGuard outputGuard) {
         this.llmClient = llmClient;
         this.specLoader = specLoader;
         this.objectMapper = objectMapper;
         this.llmConfig = llmConfig;
+        this.inputGuard = inputGuard;
+        this.outputGuard = outputGuard;
     }
 
     /** Load a spec and generate cases for every operation in it. */
@@ -63,7 +87,19 @@ public class TestGenerator {
             return List.of();
         }
         String userPrompt = buildUserPrompt(operations);
-        String reply = llmClient.complete(SYSTEM_PROMPT, userPrompt);
+
+        // GUARDRAIL (inbound): scrub PHI before the prompt leaves the process for the model.
+        ScrubResult scrubbed = inputGuard.scrub(userPrompt);
+        String reply = llmClient.complete(SYSTEM_PROMPT, scrubbed.scrubbedText());
+
+        // GUARDRAIL (outbound): fail closed if the model echoed any PHI back.
+        ScrubResult outboundScan = outputGuard.scan(reply);
+        if (outboundScan.hadPhi()) {
+            throw new GuardrailException(
+                    "Model response contained PHI-like identifiers and was rejected: "
+                            + outboundScan.summary());
+        }
+
         return parse(reply);
     }
 

@@ -2,6 +2,10 @@ package com.njmarshall.aitest.shared.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.njmarshall.aitest.shared.client.ApiClientFactory;
+import com.njmarshall.aitest.shared.guardrails.InputGuard;
+import com.njmarshall.aitest.shared.guardrails.OutputGuard;
+import com.njmarshall.aitest.shared.guardrails.PhiInputGuard;
+import com.njmarshall.aitest.shared.guardrails.PhiOutputGuard;
 import com.njmarshall.aitest.shared.llm.AnthropicLlmClient;
 import com.njmarshall.aitest.shared.llm.LlmClient;
 import com.njmarshall.aitest.shared.testgen.OpenApiSpecLoader;
@@ -42,10 +46,25 @@ public class FrameworkConfig {
         return new SwaggerOpenApiSpecLoader();
     }
 
+    /** PHI scrubber for the outbound path. Singleton: patterns compile once and are reused. */
+    @Bean
+    public InputGuard inputGuard() {
+        return new PhiInputGuard();
+    }
+
+    /** PHI scanner for the inbound path (model replies). Fail closed on a hit. */
+    @Bean
+    public OutputGuard outputGuard() {
+        return new PhiOutputGuard();
+    }
+
     @Bean
     public TestGenerator testGenerator(LlmClient llmClient,
                                        OpenApiSpecLoader specLoader,
-                                       FrameworkProperties properties) {
-        return new TestGenerator(llmClient, specLoader, new ObjectMapper(), properties.getLlm());
+                                       FrameworkProperties properties,
+                                       InputGuard inputGuard,
+                                       OutputGuard outputGuard) {
+        return new TestGenerator(
+                llmClient, specLoader, new ObjectMapper(), properties.getLlm(), inputGuard, outputGuard);
     }
 }
