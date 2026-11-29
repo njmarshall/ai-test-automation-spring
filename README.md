@@ -43,6 +43,19 @@ That precision split is deliberate: outbound favors recall, inbound favors preci
 only per category counts, never the raw values, so they are safe to log and surface in CI. Free text
 names and addresses are out of scope and need an NER model, which is stated rather than faked.
 
+## AI observability
+
+Every model call is measured. `ObservedLlmClient` is a decorator around the real `LlmClient`: it
+times each call, approximates token counts and cost, and reports one `AiCallMetric` to an
+`AiObserver`, all without the `TestGenerator` knowing it is being watched. The default
+`InMemoryAiObserver` rolls those up into `AiCallStats` (call count, failure rate, average and max
+latency, total estimated cost) and feeds each latency through a small `DriftDetector` that flags
+when a call drifts well above or below the recent baseline.
+
+Two honest notes. Cost is an estimate from character length until real token usage is wired from the
+API response, and it is labeled as an estimate everywhere. The `DriftDetector` is unit tested on its
+own; wiring its signal to real alerting is the next step, not something faked here.
+
 ## Layout
 
 ```
@@ -54,6 +67,7 @@ shared/
   client/poll/ PollStrategy, FixedDelay, ExponentialBackoff, Poller, Sleeper, TerminalStateResolver
   crtp/        AbstractValidator, AbstractEntityFactory, ValidationException
   guardrails/  InputGuard, OutputGuard, PhiInputGuard, PhiOutputGuard, PhiDetectors, ScrubResult
+  observability/ AiObserver, ObservedLlmClient, CostModel, DriftDetector, AiCallMetric, AiCallStats
 projects/
   healthcare/  PriorAuthorization model, factory, validator, PriorAuthApi facade
   insurance/   Claim model, factory, validator, ClaimApi facade
@@ -69,6 +83,7 @@ projects/
 | Facade | `FhirClient` / `http` | `LlmClient`, `PriorAuthApi`, `ClaimApi`. |
 | Strategy | `TimeoutStrategy` / `FixedRetryStrategy` / `ExponentialBackoffStrategy` | `PollStrategy` implementations. |
 | Async polling | shared `AsyncPoller` | shared generic `Poller`, decoupled from HTTP so it is trivially testable. |
+| Decorator | AI call wrappers | `ObservedLlmClient` wraps the real client to measure every call without the generator knowing. |
 
 A senior nuance worth stating out loud: infrastructure (the factory, the LLM client, config) is
 singleton-scoped, but the CRTP validators and factories are deliberately plain objects, not beans,
@@ -83,8 +98,8 @@ Resilience4j for its circuit breaking and metrics.
 The suite is a small pyramid, and every layer runs offline in CI (GitHub Actions, green):
 
 - **Unit tests** cover the CRTP factories and validators, the poll strategies and the generic
-  `Poller`, the client factory registry, the `TestGenerator` pipeline with a stub model, and the PHI
-  guards.
+  `Poller`, the client factory registry, the `TestGenerator` pipeline with a stub model, the PHI
+  guards, and the observability layer (drift detection, cost estimation, the observing decorator).
 - **An HTTP integration test** (`PriorAuthHttpIntegrationTest`) stands up a real server with the
   JDK's own `HttpServer` and drives the prior authorization workflow over a real socket: submit,
   then poll RECEIVED, IN_REVIEW, APPROVED, asserting the client actually made three GETs. It needs no

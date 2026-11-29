@@ -8,6 +8,10 @@ import com.njmarshall.aitest.shared.guardrails.PhiInputGuard;
 import com.njmarshall.aitest.shared.guardrails.PhiOutputGuard;
 import com.njmarshall.aitest.shared.llm.AnthropicLlmClient;
 import com.njmarshall.aitest.shared.llm.LlmClient;
+import com.njmarshall.aitest.shared.observability.AiObserver;
+import com.njmarshall.aitest.shared.observability.CostModel;
+import com.njmarshall.aitest.shared.observability.InMemoryAiObserver;
+import com.njmarshall.aitest.shared.observability.ObservedLlmClient;
 import com.njmarshall.aitest.shared.testgen.OpenApiSpecLoader;
 import com.njmarshall.aitest.shared.testgen.SwaggerOpenApiSpecLoader;
 import com.njmarshall.aitest.shared.testgen.TestGenerator;
@@ -36,9 +40,30 @@ public class FrameworkConfig {
         return new ApiClientFactory(properties.getServers(), properties.getPoll(), restClientBuilder);
     }
 
+    /** Shared metrics sink for every model call. Singleton so stats accumulate across the run. */
     @Bean
-    public LlmClient llmClient(FrameworkProperties properties, RestClient.Builder restClientBuilder) {
-        return new AnthropicLlmClient(properties.getLlm(), restClientBuilder, new ObjectMapper());
+    public AiObserver aiObserver() {
+        return new InMemoryAiObserver();
+    }
+
+    /** Approximate cost estimator for observability and budgeting. */
+    @Bean
+    public CostModel costModel() {
+        return new CostModel();
+    }
+
+    /**
+     * The LLM client the rest of the framework uses. The real Anthropic client is wrapped in the
+     * observing DECORATOR, so every call is measured without the TestGenerator knowing. Swapping the
+     * wrapping off is a one line change here, which is the value of the pattern.
+     */
+    @Bean
+    public LlmClient llmClient(FrameworkProperties properties,
+                               RestClient.Builder restClientBuilder,
+                               AiObserver aiObserver,
+                               CostModel costModel) {
+        LlmClient real = new AnthropicLlmClient(properties.getLlm(), restClientBuilder, new ObjectMapper());
+        return new ObservedLlmClient(real, aiObserver, costModel, properties.getLlm().getModel());
     }
 
     @Bean

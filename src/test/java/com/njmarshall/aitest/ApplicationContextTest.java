@@ -5,6 +5,8 @@ import com.njmarshall.aitest.shared.config.FrameworkProperties;
 import com.njmarshall.aitest.shared.guardrails.InputGuard;
 import com.njmarshall.aitest.shared.guardrails.OutputGuard;
 import com.njmarshall.aitest.shared.llm.LlmClient;
+import com.njmarshall.aitest.shared.observability.AiObserver;
+import com.njmarshall.aitest.shared.observability.CostModel;
 import com.njmarshall.aitest.shared.testgen.OpenApiSpecLoader;
 import com.njmarshall.aitest.shared.testgen.TestGenerator;
 import org.junit.jupiter.api.Test;
@@ -48,6 +50,12 @@ class ApplicationContextTest {
     @Autowired
     private OpenApiSpecLoader openApiSpecLoader;
 
+    @Autowired
+    private AiObserver aiObserver;
+
+    @Autowired
+    private CostModel costModel;
+
     @Test
     void contextLoadsAndCoreBeansAreWired() {
         assertThat(properties).isNotNull();
@@ -57,6 +65,8 @@ class ApplicationContextTest {
         assertThat(inputGuard).isNotNull();
         assertThat(outputGuard).isNotNull();
         assertThat(openApiSpecLoader).isNotNull();
+        assertThat(aiObserver).isNotNull();
+        assertThat(costModel).isNotNull();
     }
 
     @Test
