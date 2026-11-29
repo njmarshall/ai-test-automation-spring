@@ -1,7 +1,133 @@
-# AI Test Automation — Spring Boot
+# ai-test-automation-spring
 
-Spring Boot version of the AI test automation framework.
-Mirrors the Python framework architecture.
+An AI test automation framework built on Spring Boot 3 and Java 21. It is the Spring sibling of
+`ai-test-automation` (Java) and `ai-test-automation-python`, rebuilt from scratch to express the
+same patterns in Spring's idioms rather than ported line for line.
 
-## Status
-Scaffolding in progress — actively being built.
+## The four pillars
+
+1. **AI test generation from OpenAPI specs** (`TestGenerator`). Loads an OpenAPI 3 document, flattens
+   it to neutral operations, asks the model for a suite of test cases as strict JSON, and deserializes
+   them. It depends only on the `LlmClient` facade and the `OpenApiSpecLoader` interface, so it runs
+   fully offline in unit tests with a stub model.
+
+2. **CRTP factory and validator hierarchies**. `AbstractValidator<T, SELF>` and
+   `AbstractEntityFactory<T, SELF>` use the self type so that base methods return the concrete
+   subclass. Chains mix base and subclass calls in any order without casts.
+
+3. **`ApiClientFactory` with SOLID Interface Segregation**. The HTTP verbs are split across
+   `SyncApiClient` (get/post/put/delete) and `AsyncApiClient` (the poll methods). One `RestApiClient`
+   implements both, but callers receive the narrow view they need. The factory builds one client per
+   configured server, so a single run can target several back ends at once.
+
+4. **`AsyncApiClient` with `pollUntil`, `pollUntilTerminal`, and `pollWithBackoff`**. These model the
+   real shape of healthcare prior authorization and insurance claims adjudication: submit, then poll a
+   status endpoint until the resource reaches a terminal state, backing off so a slow back end is not
+   overwhelmed. The loop itself lives in a standalone generic `Poller`, the analogue of the Python
+   framework's shared `AsyncPoller`.
+
+## Healthcare guardrails
+
+Because the `TestGenerator` sends API context to an external model, nothing with protected health
+information (PHI) may leave the process unscrubbed. Two guards enforce this:
+
+- **`InputGuard`** scrubs PHI out of every prompt before it reaches the model, replacing SSNs,
+  emails, phone numbers, medical record numbers, member IDs, dates, and IP addresses with redaction
+  tokens. The default `PhiInputGuard` uses the full detector set, because on the outbound path over
+  redaction is the safe failure.
+- **`OutputGuard`** scans the model reply and fails closed if any PHI comes back. The default
+  `PhiOutputGuard` uses only high precision detectors (SSN, email, medical record number), so a
+  false positive never discards a valid batch of generated tests.
+
+That precision split is deliberate: outbound favors recall, inbound favors precision. Findings carry
+only per category counts, never the raw values, so they are safe to log and surface in CI. Free text
+names and addresses are out of scope and need an NER model, which is stated rather than faked.
+
+## Layout
+
+```
+shared/
+  config/      FrameworkProperties (Spring-native Singleton), bean wiring
+  llm/         LlmClient facade + Anthropic RestClient implementation
+  testgen/     OpenApiSpecLoader, ApiOperation, GeneratedTestCase, TestGenerator
+  client/      SyncApiClient, AsyncApiClient, RestApiClient, ApiClientFactory, ApiResponse
+  client/poll/ PollStrategy, FixedDelay, ExponentialBackoff, Poller, Sleeper, TerminalStateResolver
+  crtp/        AbstractValidator, AbstractEntityFactory, ValidationException
+  guardrails/  InputGuard, OutputGuard, PhiInputGuard, PhiOutputGuard, PhiDetectors, ScrubResult
+projects/
+  healthcare/  PriorAuthorization model, factory, validator, PriorAuthApi facade
+  insurance/   Claim model, factory, validator, ClaimApi facade
+```
+
+## How the patterns map into Spring
+
+| Pattern | Java / Python version | Spring version |
+| --- | --- | --- |
+| Singleton | hand-rolled (double-checked locking / module global) | container-managed bean scope. `FrameworkProperties` and the collaborators are singletons the container guarantees. No static state. |
+| Factory | manual client construction | `ApiClientFactory` still hand-rolled, because the servers are config rows, not compile-time beans. The container's own bean factory cannot vend one client per server for you. |
+| CRTP | `Generic[T]` on Pydantic validators | unchanged. Pure Java generics with a self type. |
+| Facade | `FhirClient` / `http` | `LlmClient`, `PriorAuthApi`, `ClaimApi`. |
+| Strategy | `TimeoutStrategy` / `FixedRetryStrategy` / `ExponentialBackoffStrategy` | `PollStrategy` implementations. |
+| Async polling | shared `AsyncPoller` | shared generic `Poller`, decoupled from HTTP so it is trivially testable. |
+
+A senior nuance worth stating out loud: infrastructure (the factory, the LLM client, config) is
+singleton-scoped, but the CRTP validators and factories are deliberately plain objects, not beans,
+because they carry per-test state. Mixing those scopes correctly is the point.
+
+The poller is hand-rolled rather than delegated to Spring Retry or Resilience4j. That is a portfolio
+choice: it shows the algorithm and keeps the dependency surface small. In production you would weigh
+Resilience4j for its circuit breaking and metrics.
+
+## Testing
+
+The suite is a small pyramid, and every layer runs offline in CI (GitHub Actions, green):
+
+- **Unit tests** cover the CRTP factories and validators, the poll strategies and the generic
+  `Poller`, the client factory registry, the `TestGenerator` pipeline with a stub model, and the PHI
+  guards.
+- **An HTTP integration test** (`PriorAuthHttpIntegrationTest`) stands up a real server with the
+  JDK's own `HttpServer` and drives the prior authorization workflow over a real socket: submit,
+  then poll RECEIVED, IN_REVIEW, APPROVED, asserting the client actually made three GETs. It needs no
+  third party dependency, so there is no classpath risk.
+- **A Spring context test** (`ApplicationContextTest`) boots the real application context with
+  `@SpringBootTest` and asserts the whole bean graph wires together: configuration binding, the
+  client factory with both servers, the guardrails, and the generator. This is what proves Spring is
+  genuinely load bearing, not decorative.
+
+```bash
+mvn test        # the full pyramid above, all offline
+mvn package     # builds the jar
+```
+
+No test touches the network. The Anthropic-backed `AnthropicLlmClient` is the only live integration
+surface and is exercised separately against the real API.
+
+## Configuration
+
+`src/main/resources/application.yml` binds under the `aitest` prefix: the LLM settings, the list of
+target servers (each with a name and base URL), and the default poll schedule. Secrets come from the
+environment, never from the file:
+
+```
+AITEST_LLM_API_KEY   the model API key
+HEALTHCARE_BASE_URL  base URL for the healthcare server (default http://localhost:8081)
+INSURANCE_BASE_URL   base URL for the insurance server (default http://localhost:8082)
+```
+
+## Using it in a test
+
+```java
+// AI-generate cases from a spec
+List<GeneratedTestCase> cases = testGenerator.generateFromSpec("classpath:openapi/prior-auth.yaml");
+
+// Build a valid fixture, submit, and wait for the decision
+PriorAuthApi pa = new PriorAuthApi(factory.sync("healthcare"), factory.async("healthcare"));
+ApiResponse submit = pa.submit(new PriorAuthFactory().withProcedureCode("27447").build());
+ApiResponse decision = pa.awaitDecision(submit.field("id"));
+
+// Validate with a fluent CRTP chain
+new PriorAuthValidator(/* parsed decision */)
+    .hasId()
+    .isTerminal()
+    .verify();
+```
