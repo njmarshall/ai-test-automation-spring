@@ -1,5 +1,7 @@
 # ai-test-automation-spring
 
+[![CI](https://github.com/njmarshall/ai-test-automation-spring/actions/workflows/ci.yml/badge.svg)](https://github.com/njmarshall/ai-test-automation-spring/actions/workflows/ci.yml)
+
 An AI test automation framework built on Spring Boot 3 and Java 21. It is the Spring sibling of
 `ai-test-automation` (Java) and `ai-test-automation-python`, rebuilt from scratch to express the
 same patterns in Spring's idioms rather than ported line for line.
@@ -85,13 +87,44 @@ projects/
 | Async polling | shared `AsyncPoller` | shared generic `Poller`, decoupled from HTTP so it is trivially testable. |
 | Decorator | AI call wrappers | `ObservedLlmClient` wraps the real client to measure every call without the generator knowing. |
 
-A senior nuance worth stating out loud: infrastructure (the factory, the LLM client, config) is
-singleton-scoped, but the CRTP validators and factories are deliberately plain objects, not beans,
-because they carry per-test state. Mixing those scopes correctly is the point.
+## Engineering decisions and trade-offs
 
-The poller is hand-rolled rather than delegated to Spring Retry or Resilience4j. That is a portfolio
-choice: it shows the algorithm and keeps the dependency surface small. In production you would weigh
-Resilience4j for its circuit breaking and metrics.
+Short, honest rationale for the choices a reviewer is most likely to question.
+
+**Singleton is the container, not double-checked locking.** Infrastructure (config, the client
+factory, the LLM client, the guards, the observer) is singleton-scoped by Spring, so there is no
+static state and no locking code. The CRTP validators and entity factories are deliberately not
+beans, because they carry per-test state. Getting those two scopes right is the actual design, not
+the pattern name.
+
+**The poller is hand-rolled, not Resilience4j or Spring Retry.** This keeps the dependency surface
+small and puts the backoff algorithm on display, which is the point in a portfolio. The loop lives in
+a generic `Poller` decoupled from HTTP, so it is unit-testable without a server. In production I would
+weigh Resilience4j for its circuit breaking and metrics, and the `PollStrategy` seam leaves room to
+swap it in.
+
+**Integration tests use the JDK `HttpServer`, not WireMock.** An earlier WireMock attempt failed on a
+Jetty version clash with Spring Boot. The JDK server needs no dependency, so that whole class of
+conflict disappears, and the test still proves the poller against a real socket. Less magic, zero
+classpath risk.
+
+**The PHI guards default to on, with different precision each way.** Outbound scrubbing favors recall,
+because over-redacting a prompt is harmless. Inbound scanning favors precision (SSN, email, medical
+record number only), because a false positive there would wrongly discard a valid batch of generated
+tests. Safe by default means a caller has to opt out, which is the right posture for healthcare.
+
+**Observability is a Decorator, so the generator is untouched.** `ObservedLlmClient` wraps the real
+client and measures every call. Turning measurement on or off is a one line change in config, and the
+`TestGenerator` has no idea it is being watched.
+
+**JUnit 5 here, TestNG in the Java repo.** Each matches its stack's convention. `@SpringBootTest` is
+built around JUnit 5, so using it is the idiomatic Spring choice, while the standalone RestAssured
+framework stays on TestNG.
+
+**Honest scope.** Cost is an estimate from character length until real token usage is wired from the
+API response, and it is labeled as an estimate everywhere. The drift detector is unit tested on its
+own; feeding its signal to real alerting is the next step, not something faked here. Free text PHI
+(names, addresses) needs an NER model and is out of scope by design.
 
 ## Testing
 
