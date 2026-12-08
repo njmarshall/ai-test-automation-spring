@@ -2,6 +2,12 @@ package com.njmarshall.aitest.shared.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.njmarshall.aitest.shared.client.ApiClientFactory;
+import com.njmarshall.aitest.shared.evaluation.ClaudeTestQualityJudge;
+import com.njmarshall.aitest.shared.evaluation.CoverageAnalyzer;
+import com.njmarshall.aitest.shared.evaluation.EvaluationGate;
+import com.njmarshall.aitest.shared.evaluation.EvaluationThresholds;
+import com.njmarshall.aitest.shared.evaluation.HallucinationDetector;
+import com.njmarshall.aitest.shared.evaluation.TestQualityJudge;
 import com.njmarshall.aitest.shared.guardrails.InputGuard;
 import com.njmarshall.aitest.shared.guardrails.OutputGuard;
 import com.njmarshall.aitest.shared.guardrails.PhiInputGuard;
@@ -91,5 +97,34 @@ public class FrameworkConfig {
                                        OutputGuard outputGuard) {
         return new TestGenerator(
                 llmClient, specLoader, new ObjectMapper(), properties.getLlm(), inputGuard, outputGuard);
+    }
+
+    // ---- Evaluation pillar -------------------------------------------------
+
+    /** Deterministic coverage check. No LLM, so it is a plain stateless singleton. */
+    @Bean
+    public CoverageAnalyzer coverageAnalyzer() {
+        return new CoverageAnalyzer();
+    }
+
+    /** Deterministic hallucination check. No LLM. */
+    @Bean
+    public HallucinationDetector hallucinationDetector() {
+        return new HallucinationDetector();
+    }
+
+    /** LLM-as-judge for the subjective quality dimension. */
+    @Bean
+    public TestQualityJudge testQualityJudge(LlmClient llmClient) {
+        return new ClaudeTestQualityJudge(llmClient, new ObjectMapper());
+    }
+
+    /** The before-merge gate that combines all three checks against the default thresholds. */
+    @Bean
+    public EvaluationGate evaluationGate(CoverageAnalyzer coverageAnalyzer,
+                                         HallucinationDetector hallucinationDetector,
+                                         TestQualityJudge testQualityJudge) {
+        return new EvaluationGate(
+                coverageAnalyzer, hallucinationDetector, testQualityJudge, EvaluationThresholds.defaults());
     }
 }

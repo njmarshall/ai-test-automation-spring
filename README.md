@@ -58,6 +58,28 @@ Two honest notes. Cost is an estimate from character length until real token usa
 API response, and it is labeled as an estimate everywhere. The `DriftDetector` is unit tested on its
 own; wiring its signal to real alerting is the next step, not something faked here.
 
+## Evaluation (LLM-as-judge, before merge)
+
+AI-generated tests are not trusted blindly. Before a batch is kept, it passes an `EvaluationGate`
+that scores it three ways, deliberately split into two tiers:
+
+- **Deterministic, no LLM.** `CoverageAnalyzer` measures how many spec operations got at least one
+  test. `HallucinationDetector` flags any generated case whose method and path are not in the spec,
+  that is, an invented endpoint. Both have exact, checkable answers, so using a model for them would
+  be wrong.
+- **LLM-as-judge.** `ClaudeTestQualityJudge` scores the one dimension that genuinely needs judgment,
+  correctness and realism, and returns a 0..1 score with a rationale.
+
+The gate applies tunable `EvaluationThresholds` (default: 80% coverage, zero hallucination, 0.70
+quality) and returns a pass or fail with specific reasons, the decision a CI step or a merge gate
+acts on. The cheap deterministic checks run first, and the judge, the only part that costs a call,
+is skipped when there is nothing to judge.
+
+Reaching for the LLM only where it is actually needed is the point. A known limitation is disclosed
+rather than hidden: the generator and the judge may share a model family, which is a self-preference
+bias, so a production setup would consider a different judge model and treat a judge model change as a
+re-baselining event.
+
 ## Layout
 
 ```
@@ -70,6 +92,7 @@ shared/
   crtp/        AbstractValidator, AbstractEntityFactory, ValidationException
   guardrails/  InputGuard, OutputGuard, PhiInputGuard, PhiOutputGuard, PhiDetectors, ScrubResult
   observability/ AiObserver, ObservedLlmClient, CostModel, DriftDetector, AiCallMetric, AiCallStats
+  evaluation/  EvaluationGate, CoverageAnalyzer, HallucinationDetector, ClaudeTestQualityJudge, EvaluationThresholds
 projects/
   healthcare/  PriorAuthorization model, factory, validator, PriorAuthApi facade
   insurance/   Claim model, factory, validator, ClaimApi facade
@@ -121,6 +144,11 @@ client and measures every call. Turning measurement on or off is a one line chan
 built around JUnit 5, so using it is the idiomatic Spring choice, while the standalone RestAssured
 framework stays on TestNG.
 
+**Evaluation is two tiers, LLM only where needed.** Coverage and hallucination are deterministic and
+checkable, so they use no model. Only correctness and realism go to the LLM-as-judge. Splitting it
+this way is cheaper, more reliable, and shows judgment about when a model is and is not the right
+tool.
+
 **Honest scope.** Cost is an estimate from character length until real token usage is wired from the
 API response, and it is labeled as an estimate everywhere. The drift detector is unit tested on its
 own; feeding its signal to real alerting is the next step, not something faked here. Free text PHI
@@ -132,7 +160,8 @@ The suite is a small pyramid, and every layer runs offline in CI (GitHub Actions
 
 - **Unit tests** cover the CRTP factories and validators, the poll strategies and the generic
   `Poller`, the client factory registry, the `TestGenerator` pipeline with a stub model, the PHI
-  guards, and the observability layer (drift detection, cost estimation, the observing decorator).
+  guards, the observability layer (drift detection, cost estimation, the observing decorator), and
+  the evaluation layer (coverage, hallucination, the LLM-as-judge with a stub, and the gate).
 - **An HTTP integration test** (`PriorAuthHttpIntegrationTest`) stands up a real server with the
   JDK's own `HttpServer` and drives the prior authorization workflow over a real socket: submit,
   then poll RECEIVED, IN_REVIEW, APPROVED, asserting the client actually made three GETs. It needs no

@@ -4,6 +4,7 @@ import com.njmarshall.aitest.shared.client.ApiClientFactory;
 import com.njmarshall.aitest.shared.config.FrameworkProperties;
 import com.njmarshall.aitest.shared.guardrails.InputGuard;
 import com.njmarshall.aitest.shared.guardrails.OutputGuard;
+import com.njmarshall.aitest.shared.evaluation.EvaluationGate;
 import com.njmarshall.aitest.shared.llm.LlmClient;
 import com.njmarshall.aitest.shared.observability.AiObserver;
 import com.njmarshall.aitest.shared.observability.CostModel;
@@ -56,6 +57,9 @@ class ApplicationContextTest {
     @Autowired
     private CostModel costModel;
 
+    @Autowired
+    private EvaluationGate evaluationGate;
+
     @Test
     void contextLoadsAndCoreBeansAreWired() {
         assertThat(properties).isNotNull();
@@ -67,6 +71,7 @@ class ApplicationContextTest {
         assertThat(openApiSpecLoader).isNotNull();
         assertThat(aiObserver).isNotNull();
         assertThat(costModel).isNotNull();
+        assertThat(evaluationGate).isNotNull();
     }
 
     @Test
