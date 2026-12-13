@@ -9,6 +9,7 @@ import com.njmarshall.aitest.shared.guardrails.PhiInputGuard;
 import com.njmarshall.aitest.shared.guardrails.PhiOutputGuard;
 import com.njmarshall.aitest.shared.guardrails.ScrubResult;
 import com.njmarshall.aitest.shared.llm.LlmClient;
+import com.njmarshall.aitest.shared.orchestration.TestCaseSource;
 
 import java.util.List;
 
@@ -25,7 +26,7 @@ import java.util.List;
  * LLM-as-judge layer from the Python version) belongs downstream of this class: generate here,
  * score before merge there.
  */
-public class TestGenerator {
+public class TestGenerator implements TestCaseSource {
 
     private static final String SYSTEM_PROMPT = """
             You are a senior SDET generating API test cases from an OpenAPI specification.
@@ -83,10 +84,20 @@ public class TestGenerator {
 
     /** Generate cases for an explicit set of operations. Handy for targeted regeneration. */
     public List<GeneratedTestCase> generateFromOperations(List<ApiOperation> operations) {
+        return generateFromOperations(operations, List.of());
+    }
+
+    /**
+     * Generate cases, optionally guided by feedback from a prior rejected attempt. This is the
+     * entry point the self-healing loop uses: on a retry it passes the failures so the model can
+     * address them.
+     */
+    public List<GeneratedTestCase> generateFromOperations(List<ApiOperation> operations,
+                                                          List<String> feedback) {
         if (operations.isEmpty()) {
             return List.of();
         }
-        String userPrompt = buildUserPrompt(operations);
+        String userPrompt = buildUserPrompt(operations, feedback);
 
         // GUARDRAIL (inbound): scrub PHI before the prompt leaves the process for the model.
         ScrubResult scrubbed = inputGuard.scrub(userPrompt);
@@ -103,13 +114,24 @@ public class TestGenerator {
         return parse(reply);
     }
 
-    private String buildUserPrompt(List<ApiOperation> operations) {
+    /** {@link TestCaseSource} seam, so the self-healing orchestrator can drive generation. */
+    @Override
+    public List<GeneratedTestCase> generate(List<ApiOperation> operations, List<String> feedback) {
+        return generateFromOperations(operations, feedback);
+    }
+
+    private String buildUserPrompt(List<ApiOperation> operations, List<String> feedback) {
         try {
             String operationsJson = objectMapper
                     .writerWithDefaultPrettyPrinter()
                     .writeValueAsString(operations);
-            return "Model in use: " + llmConfig.getModel() + "\n\n"
+            String prompt = "Model in use: " + llmConfig.getModel() + "\n\n"
                     + "Generate test cases for these operations:\n" + operationsJson;
+            if (feedback != null && !feedback.isEmpty()) {
+                prompt += "\n\nThe previous attempt was rejected for these reasons. "
+                        + "Fix them in this attempt:\n- " + String.join("\n- ", feedback);
+            }
+            return prompt;
         } catch (Exception e) {
             throw new TestGenerationException("Failed to serialize operations for the prompt", e);
         }

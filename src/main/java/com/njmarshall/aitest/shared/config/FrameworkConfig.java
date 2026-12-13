@@ -14,6 +14,7 @@ import com.njmarshall.aitest.shared.guardrails.PhiInputGuard;
 import com.njmarshall.aitest.shared.guardrails.PhiOutputGuard;
 import com.njmarshall.aitest.shared.llm.AnthropicLlmClient;
 import com.njmarshall.aitest.shared.llm.LlmClient;
+import com.njmarshall.aitest.shared.orchestration.SelfHealingOrchestrator;
 import com.njmarshall.aitest.shared.observability.AiObserver;
 import com.njmarshall.aitest.shared.observability.CostModel;
 import com.njmarshall.aitest.shared.observability.InMemoryAiObserver;
@@ -126,5 +127,18 @@ public class FrameworkConfig {
                                          TestQualityJudge testQualityJudge) {
         return new EvaluationGate(
                 coverageAnalyzer, hallucinationDetector, testQualityJudge, EvaluationThresholds.defaults());
+    }
+
+    // ---- Orchestration (self-healing loop) ---------------------------------
+
+    /**
+     * The agentic loop that ties the pillars together: generate, score at the gate, and on failure
+     * feed the reasons back and retry, up to the attempt budget. TestGenerator is injected as the
+     * generation seam because it implements TestCaseSource.
+     */
+    @Bean
+    public SelfHealingOrchestrator selfHealingOrchestrator(TestGenerator testGenerator,
+                                                           EvaluationGate evaluationGate) {
+        return new SelfHealingOrchestrator(testGenerator, evaluationGate, 3);
     }
 }

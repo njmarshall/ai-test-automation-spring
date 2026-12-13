@@ -80,6 +80,21 @@ rather than hidden: the generator and the judge may share a model family, which 
 bias, so a production setup would consider a different judge model and treat a judge model change as a
 re-baselining event.
 
+## Orchestration (the self-healing loop)
+
+The pillars above do not sit side by side, they close into a loop. `SelfHealingOrchestrator` is the
+agentic layer, the Spring counterpart of the Python framework's SelfHealingAgent. It generates a
+batch of tests, scores it at the `EvaluationGate`, and if the gate rejects the batch, it feeds the
+specific failure reasons back into generation and tries again, up to an attempt budget. Because
+generation already runs through the PHI guards and the observing decorator, every iteration of the
+loop is scrubbed and measured for free.
+
+The loop is deliberately bounded and deterministic: it never retries forever, and it reports exactly
+how many attempts it took and why it stopped. That boundedness is the difference between an agent you
+can put in CI and one you cannot. The orchestrator depends on a small `TestCaseSource` seam rather
+than on the generator directly, so the heal-on-feedback behavior is unit-tested end to end with no
+LLM: a scripted source returns a weak batch first and a strong one once it has seen feedback.
+
 ## Layout
 
 ```
@@ -93,6 +108,7 @@ shared/
   guardrails/  InputGuard, OutputGuard, PhiInputGuard, PhiOutputGuard, PhiDetectors, ScrubResult
   observability/ AiObserver, ObservedLlmClient, CostModel, DriftDetector, AiCallMetric, AiCallStats
   evaluation/  EvaluationGate, CoverageAnalyzer, HallucinationDetector, ClaudeTestQualityJudge, EvaluationThresholds
+  orchestration/ SelfHealingOrchestrator, TestCaseSource, HealingResult
 projects/
   healthcare/  PriorAuthorization model, factory, validator, PriorAuthApi facade
   insurance/   Claim model, factory, validator, ClaimApi facade
@@ -149,6 +165,11 @@ checkable, so they use no model. Only correctness and realism go to the LLM-as-j
 this way is cheaper, more reliable, and shows judgment about when a model is and is not the right
 tool.
 
+**The agent is bounded, not open-ended.** The self-healing loop retries only up to a fixed budget,
+feeds the gate's exact reasons back as feedback, and reports how many attempts it took. An unbounded
+repair loop is a liability in CI; a bounded one with a clear stop condition is something you can
+actually ship.
+
 **Honest scope.** Cost is an estimate from character length until real token usage is wired from the
 API response, and it is labeled as an estimate everywhere. The drift detector is unit tested on its
 own; feeding its signal to real alerting is the next step, not something faked here. Free text PHI
@@ -161,7 +182,8 @@ The suite is a small pyramid, and every layer runs offline in CI (GitHub Actions
 - **Unit tests** cover the CRTP factories and validators, the poll strategies and the generic
   `Poller`, the client factory registry, the `TestGenerator` pipeline with a stub model, the PHI
   guards, the observability layer (drift detection, cost estimation, the observing decorator), and
-  the evaluation layer (coverage, hallucination, the LLM-as-judge with a stub, and the gate).
+  the evaluation layer (coverage, hallucination, the LLM-as-judge with a stub, and the gate), and
+  the self-healing loop (generate, fail the gate, heal on feedback, pass), proven with no LLM.
 - **An HTTP integration test** (`PriorAuthHttpIntegrationTest`) stands up a real server with the
   JDK's own `HttpServer` and drives the prior authorization workflow over a real socket: submit,
   then poll RECEIVED, IN_REVIEW, APPROVED, asserting the client actually made three GETs. It needs no

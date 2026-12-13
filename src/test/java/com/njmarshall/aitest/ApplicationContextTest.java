@@ -8,6 +8,7 @@ import com.njmarshall.aitest.shared.evaluation.EvaluationGate;
 import com.njmarshall.aitest.shared.llm.LlmClient;
 import com.njmarshall.aitest.shared.observability.AiObserver;
 import com.njmarshall.aitest.shared.observability.CostModel;
+import com.njmarshall.aitest.shared.orchestration.SelfHealingOrchestrator;
 import com.njmarshall.aitest.shared.testgen.OpenApiSpecLoader;
 import com.njmarshall.aitest.shared.testgen.TestGenerator;
 import org.junit.jupiter.api.Test;
@@ -60,6 +61,9 @@ class ApplicationContextTest {
     @Autowired
     private EvaluationGate evaluationGate;
 
+    @Autowired
+    private SelfHealingOrchestrator selfHealingOrchestrator;
+
     @Test
     void contextLoadsAndCoreBeansAreWired() {
         assertThat(properties).isNotNull();
@@ -72,6 +76,7 @@ class ApplicationContextTest {
         assertThat(aiObserver).isNotNull();
         assertThat(costModel).isNotNull();
         assertThat(evaluationGate).isNotNull();
+        assertThat(selfHealingOrchestrator).isNotNull();
     }
 
     @Test
