@@ -59,9 +59,9 @@
             </plugin>
 
             <!-- JaCoCo code coverage. prepare-agent instruments the tests; report writes an
-                 HTML/XML coverage report to target/site/jacoco after the test phase. No minimum
-                 threshold is enforced yet, so it never fails the build; add a check goal once the
-                 real coverage number is known. -->
+                 HTML/XML/CSV coverage report to target/site/jacoco after the test phase; check
+                 fails the build in the verify phase if line coverage drops below 75%. Measured
+                 coverage on Dec 16, 2026 was 78.9%, so the bar leaves a few points of headroom. -->
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
@@ -79,6 +79,27 @@
                         <goals>
                             <goal>report</goal>
                         </goals>
+                    </execution>
+                    <execution>
+                        <id>check</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <rule>
+                                    <element>BUNDLE</element>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.75</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                            </rules>
+                        </configuration>
                     </execution>
                 </executions>
             </plugin>
