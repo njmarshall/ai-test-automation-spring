@@ -187,7 +187,8 @@ The suite is a small pyramid, and every layer runs offline in CI (GitHub Actions
 - **An HTTP integration test** (`PriorAuthHttpIntegrationTest`) stands up a real server with the
   JDK's own `HttpServer` and drives the prior authorization workflow over a real socket: submit,
   then poll RECEIVED, IN_REVIEW, APPROVED, asserting the client actually made three GETs. It needs no
-  third party dependency, so there is no classpath risk.
+  third party dependency, so there is no classpath risk. A second one (`MultiServerIntegrationTest`)
+  drives healthcare prior auth and insurance claims against two live servers in the same run.
 - **A Spring context test** (`ApplicationContextTest`) boots the real application context with
   `@SpringBootTest` and asserts the whole bean graph wires together: configuration binding, the
   client factory with both servers, the guardrails, and the generator. This is what proves Spring is
@@ -195,11 +196,27 @@ The suite is a small pyramid, and every layer runs offline in CI (GitHub Actions
 
 ```bash
 mvn test        # the full pyramid above, all offline
+mvn verify      # the tests plus the 75% line coverage check, as CI runs it
 mvn package     # builds the jar
 ```
 
 No test touches the network. The Anthropic-backed `AnthropicLlmClient` is the only live integration
 surface and is exercised separately against the real API.
+
+### Coverage
+
+JaCoCo measures coverage on every CI run, and the build fails if line coverage drops below 75%.
+
+| Metric | Covered (Dec 2026) |
+| --- | --- |
+| Lines | 78.9% (631 of 800) |
+| Instructions | 77.9% |
+| Branches | 57.1% |
+
+Each run prints this table in its GitHub Actions summary and uploads the full HTML report as the
+`jacoco-report` artifact. Branch coverage is the known gap: the happy paths are covered, and many
+error paths are not yet. Code that needs a live service, such as `AnthropicLlmClient`, is left to
+integration testing rather than mocked for the sake of the number.
 
 ## Configuration
 
