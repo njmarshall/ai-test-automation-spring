@@ -22,3 +22,26 @@ jobs:
 
       - name: Build and run tests
         run: mvn -B verify
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          CSV=target/site/jacoco/jacoco.csv
+          if [ -f "$CSV" ]; then
+            awk -F, 'NR>1 {im+=$4; ic+=$5; bm+=$6; bc+=$7; lm+=$8; lc+=$9}
+              END {
+                printf "## JaCoCo coverage\n\n| Metric | Covered |\n| --- | --- |\n";
+                printf "| Lines | %.1f%% (%d of %d) |\n", 100*lc/(lm+lc), lc, lm+lc;
+                printf "| Instructions | %.1f%% |\n", 100*ic/(im+ic);
+                if (bm+bc>0) printf "| Branches | %.1f%% |\n", 100*bc/(bm+bc);
+              }' "$CSV" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No JaCoCo report found" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: target/site/jacoco/
