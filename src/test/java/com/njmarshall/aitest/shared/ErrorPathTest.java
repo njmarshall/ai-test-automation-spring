@@ -126,6 +126,14 @@ class ErrorPathTest {
         assertThat(ClaimStatus.isTerminalState("approved")).isFalse(); // case matters
     }
 
+    @Test
+    void nullStateIsNotTerminalAndDoesNotThrow() {
+        // Regression test: valueOf(null) throws NullPointerException, which the old code
+        // did not catch. Both helpers must now return false instead of crashing.
+        assertThat(PriorAuthStatus.isTerminalState(null)).isFalse();
+        assertThat(ClaimStatus.isTerminalState(null)).isFalse();
+    }
+
     // ---- LLM judge on incomplete verdicts ----------------------------------
 
     private static final List<ApiOperation> OPS =
