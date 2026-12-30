@@ -184,6 +184,7 @@ The suite is a small pyramid, and every layer runs offline in CI (GitHub Actions
   guards, the observability layer (drift detection, cost estimation, the observing decorator), and
   the evaluation layer (coverage, hallucination, the LLM-as-judge with a stub, and the gate), and
   the self-healing loop (generate, fail the gate, heal on feedback, pass), proven with no LLM.
+  `ErrorPathTest` covers the failure branches: bad input, invalid settings, and unknown states.
 - **An HTTP integration test** (`PriorAuthHttpIntegrationTest`) stands up a real server with the
   JDK's own `HttpServer` and drives the prior authorization workflow over a real socket: submit,
   then poll RECEIVED, IN_REVIEW, APPROVED, asserting the client actually made three GETs. It needs no
@@ -209,14 +210,15 @@ JaCoCo measures coverage on every CI run, and the build fails if line coverage d
 
 | Metric | Covered (Dec 2026) |
 | --- | --- |
-| Lines | 78.9% (631 of 800) |
-| Instructions | 77.9% |
-| Branches | 57.1% |
+| Lines | 81.1% (652 of 804) |
+| Instructions | 80.2% |
+| Branches | 66.7% |
 
 Each run prints this table in its GitHub Actions summary and uploads the full HTML report as the
-`jacoco-report` artifact. Branch coverage is the known gap: the happy paths are covered, and many
-error paths are not yet. Code that needs a live service, such as `AnthropicLlmClient`, is left to
-integration testing rather than mocked for the sake of the number.
+`jacoco-report` artifact. Branch coverage is still the lowest metric. A focused batch of error-path
+tests (`ErrorPathTest`) raised it from 57.1% to 66.7% and caught a real bug on the way: a null state
+crashed `isTerminalState` instead of returning false. Code that needs a live service, such as
+`AnthropicLlmClient`, is left to integration testing rather than mocked for the sake of the number.
 
 ## Configuration
 
